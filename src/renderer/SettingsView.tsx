@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from './api';
+import type { DataInfo } from '../shared/types';
 
 export function SettingsView({ onSaved, onError }: { onSaved: (message: string) => void; onError: (m: string) => void }) {
   const [books, setBooks] = useState('');
   const [hours, setHours] = useState('');
+  const [info, setInfo] = useState<DataInfo | null>(null);
 
   useEffect(() => {
     api()
@@ -13,7 +15,13 @@ export function SettingsView({ onSaved, onError }: { onSaved: (message: string) 
         setHours(String(s.goalHours));
       })
       .catch((e) => onError(errorMessage(e)));
+    api()
+      .dataInfo()
+      .then(setInfo)
+      .catch((e) => onError(errorMessage(e)));
   }, [onError]);
+
+  const open = (which: 'data' | 'backups') => api().openFolder(which).catch((e) => onError(errorMessage(e)));
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,7 +63,22 @@ export function SettingsView({ onSaved, onError }: { onSaved: (message: string) 
         <h3>データ</h3>
         <p className="note">本と読書回ごとに1行のCSVを書き出します。Excelでそのまま開けます。</p>
         <div><button className="btn ghost" onClick={exportCsv}>CSVに書き出す</button></div>
-        <p className="note">データ本体は %APPDATA%\my-record-of-reading\reading-log.sqlite にあります。このファイルをコピーすればバックアップになります。</p>
+      </div>
+      <div className="box stack">
+        <h3>バックアップ</h3>
+        <p className="note">
+          起動したときに1日1回、データを自動でコピーし、直近14日分を残します。
+          {info && (info.lastBackup ? ` 最新：${info.lastBackup}（${info.backupCount}件）` : ' まだバックアップはありません（次に起動したときに作られます）。')}
+        </p>
+        <p className="note">
+          元に戻すときは、アプリを閉じてから、バックアップのファイルをデータフォルダの reading-log.sqlite に上書きコピーします。
+          別のPCやクラウドにもコピーしておくと、PCが壊れたときも安心です。
+        </p>
+        {info && <p className="note">データ本体：{info.dataFile}</p>}
+        <div className="row">
+          <button className="btn ghost" onClick={() => open('backups')}>バックアップのフォルダを開く</button>
+          <button className="btn ghost" onClick={() => open('data')}>データのフォルダを開く</button>
+        </div>
       </div>
     </section>
   );

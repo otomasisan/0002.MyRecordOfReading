@@ -3,15 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import initSqlJs from 'sql.js';
 import { Store, systemClock } from './db';
+import { dailyBackup, listBackups } from './backup';
 import { dashboard, labelOf, reachedMilestones, toCsv, yearStats } from './stats';
 import { downloadCover, fetchBookInfo, normalizeIsbn } from './isbn';
-import type { Dashboard, LookupResult, NewBookInput } from '../shared/types';
+import type { Dashboard, DataInfo, LookupResult, NewBookInput } from '../shared/types';
 import { STATUS_LABEL } from '../shared/types';
 
 let store: Store;
 let dbPath: string;
 let saveTimer: NodeJS.Timeout | null = null;
 let exportDb: () => Uint8Array;
+
+const backupDir = () => path.join(app.getPath('userData'), 'backups');
 
 function saveNow() {
   if (saveTimer) clearTimeout(saveTimer);
@@ -31,6 +34,11 @@ async function openStore() {
     locateFile: (file) => path.join(path.dirname(require.resolve('sql.js')), file),
   });
   dbPath = path.join(app.getPath('userData'), 'reading-log.sqlite');
+  try {
+    dailyBackup(dbPath, backupDir(), systemClock.today());
+  } catch (e) {
+    console.warn('[backup]', e);
+  }
   const db = fs.existsSync(dbPath) ? new SQL.Database(fs.readFileSync(dbPath)) : new SQL.Database();
   exportDb = () => db.export();
   store = new Store(db, scheduleSave);
@@ -99,6 +107,16 @@ function registerIpc() {
     fs.writeFileSync(res.filePath, toCsv(rows), 'utf8');
     return res.filePath;
   });
+  handle('dataInfo', (): DataInfo => {
+    const backups = listBackups(backupDir());
+    return { dataFile: dbPath, backupDir: backupDir(), lastBackup: backups[0] ?? null, backupCount: backups.length };
+  });
+  handle('openFolder', async (which: 'data' | 'backups') => {
+    const dir = which === 'backups' ? backupDir() : path.dirname(dbPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+  });
 }
 
 function createWindow() {
@@ -109,6 +127,7 @@ function createWindow() {
     minHeight: 600,
     title: '読書記録',
     autoHideMenuBar: true,
+    icon: path.join(__dirname, '../../build/icon.png'),
     webPreferences: {
       preload: path.join(__dirname, '../preload/preload.js'),
       contextIsolation: true,
@@ -126,7 +145,21 @@ function createWindow() {
 // Lets automated checks run against a throwaway data folder.
 if (process.env.READING_LOG_DATA_DIR) app.setPath('userData', process.env.READING_LOG_DATA_DIR);
 
-app.whenReady().then(async () => {
+// Two copies writing the same data file would overwrite each other's changes,
+// so a second launch (e.g. double-clicking the shortcut again) just brings the
+// open window to the front.
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+
+app.on('second-instance', () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
+
+if (primary) app.whenReady().then(async () => {
   await openStore();
   registerIpc();
   createWindow();
