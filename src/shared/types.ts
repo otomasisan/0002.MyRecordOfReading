@@ -159,4 +159,14 @@ export interface Api {
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   /** Asks where to save and writes a CSV. Returns the path, or null if cancelled. */
   exportCsv(): Promise<string | null>;
+  dataInfo(): Promise<DataInfo>;
+  openFolder(which: 'data' | 'backups'): Promise<void>;
+}
+
+export interface DataInfo {
+  dataFile: string;
+  backupDir: string;
+  /** Newest backup's date (YYYY-MM-DD), or null if none yet. */
+  lastBackup: string | null;
+  backupCount: number;
 }
